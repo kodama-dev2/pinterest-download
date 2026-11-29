@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <title>Pinterest Download by GEMADIPADA</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #090304;
+        color: #fff4f5;
+        font-family: Inter, system-ui, sans-serif;
+      }
+      body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background:
+          radial-gradient(ellipse 90% 55% at 50% -18%, rgba(255, 36, 58, 0.42), transparent 58%),
+          radial-gradient(ellipse 50% 36% at 100% 12%, rgba(190, 0, 40, 0.28), transparent 62%),
+          linear-gradient(180deg, #120508 0%, #090304 42%, #070203 100%);
+      }
+      .wrap {
+        width: min(420px, 86vw);
+        text-align: center;
+        -webkit-app-region: drag;
+      }
+      .logo-wrap {
+        position: relative;
+        width: 168px;
+        height: 168px;
+        margin: 0 auto 28px;
+      }
+      .glow {
+        position: absolute;
+        inset: -36px;
+        background: rgba(230, 0, 35, 0.72);
+        filter: blur(42px);
+        border-radius: 52px;
+      }
+      img {
+        position: relative;
+        width: 168px;
+        height: 168px;
+        object-fit: cover;
+        border-radius: 42px;
+        box-shadow: 0 20px 54px rgba(230, 0, 35, 0.5);
+      }
+      .eyebrow {
+        color: #ff8a94;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      h1 {
+        font-size: 20px;
+        font-weight: 600;
+        margin: 10px 0 8px;
+      }
+      #detail {
+        color: #c9a3a8;
+        min-height: 1.4em;
+        margin: 0 0 22px;
+        line-height: 1.45;
+      }
+      .track {
+        height: 8px;
+        border-radius: 999px;
+        background: rgba(255, 90, 110, 0.18);
+        overflow: hidden;
+      }
+      .bar {
+        height: 100%;
+        width: 0%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #ff6b78, #e60023);
+        box-shadow: 0 0 16px rgba(230, 0, 35, 0.7);
+        transition: width 0.35s ease;
+      }
+      .bar.indeterminate {
+        width: 38%;
+        animation: slide 1.15s ease-in-out infinite;
+      }
+      @keyframes slide {
+        0% { transform: translateX(-130%); }
+        100% { transform: translateX(290%); }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="logo-wrap">
+        <div class="glow"></div>
+        <img src="splash-icon.png" alt="" />
+      </div>
+      <p class="eyebrow">Pinterest Download by GEMADIPADA</p>
+      <h1 id="title">Menyiapkan app...</h1>
+      <p id="detail"></p>
+      <div class="track"><div id="bar" class="bar indeterminate"></div></div>
+    </div>
+    <script>
+      window.setBoot = function (payload) {
+        const data = payload || {};
+        document.getElementById("title").textContent = data.title || "";
+        document.getElementById("detail").textContent = data.detail || "";
+        const bar = document.getElementById("bar");
+        if (typeof data.progress === "number") {
+          bar.classList.remove("indeterminate");
+          bar.style.transform = "";
+          bar.style.width = Math.max(0, Math.min(100, data.progress)) + "%";
+        } else {
+          bar.classList.add("indeterminate");
+          bar.style.width = "";
+        }
+      };
+    </script>
+  </body>
+</html>

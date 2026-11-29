@@ -3,6 +3,7 @@ const { execFile, spawn } = require("child_process");
 const { promisify } = require("util");
 const http = require("http");
 const https = require("https");
+const net = require("net");
 const path = require("path");
 const fs = require("fs");
 
@@ -23,8 +24,9 @@ app.on("second-instance", () => {
   win.focus();
 });
 
-const PORT = Number(process.env.PINTEREST_DL_PORT || 8765);
+const PREFERRED_PORT = Number(process.env.PINTEREST_DL_PORT || 8791);
 const HOST = "127.0.0.1";
+let PORT = PREFERRED_PORT;
 const APP_ICON = path.join(__dirname, "..", "build", "icon.png");
 const STANDALONE_TAG = "20261026";
 const STANDALONE_PY = "3.12.16";
@@ -67,9 +69,9 @@ function standalonePython() {
 let backend = null;
 let startedBackend = false;
 
-function backendHealth() {
+function backendHealth(port = PORT) {
   return new Promise((resolve) => {
-    const req = http.get(`http://${HOST}:${PORT}/health`, (res) => {
+    const req = http.get(`http://${HOST}:${port}/health`, (res) => {
       let raw = "";
       res.on("data", (chunk) => {
         raw += chunk;
@@ -103,19 +105,45 @@ async function waitForHealth(tries = 40) {
   const expected = app.getVersion();
   for (let i = 0; i < tries; i += 1) {
     const info = await backendHealth();
-    if (info.ok && (!expected || !info.version || info.version === expected)) {
-      return true;
-    }
+    if (info.ok && info.version === expected) return true;
     await new Promise((done) => setTimeout(done, 250));
   }
   return false;
 }
 
-async function freePortIfStale(expectedVersion) {
-  const info = await backendHealth();
-  if (!info.ok) return;
-  if (info.version && info.version === expectedVersion) return;
-  // Port 8765 dipakai backend lama / proses lain → app baru tampil versi lama.
+function listenPort(port) {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(port, HOST, () => {
+      const assigned = server.address().port;
+      server.close(() => resolve(assigned));
+    });
+  });
+}
+
+async function choosePort(onStatus) {
+  const expected = app.getVersion();
+  const current = await backendHealth(PREFERRED_PORT);
+  if (current.ok && current.version === expected) {
+    PORT = PREFERRED_PORT;
+    return false;
+  }
+  if (current.ok && current.version) {
+    onStatus("Mengganti backend lama...", 18);
+    await freePort(PREFERRED_PORT);
+  }
+  try {
+    PORT = await listenPort(PREFERRED_PORT);
+  } catch {
+    PORT = await listenPort(0);
+  }
+  return true;
+}
+
+async function freePort(port) {
+  const info = await backendHealth(port);
+  if (!info.ok || !info.version) return;
   try {
     if (IS_WIN) {
       await execFileAsync(
@@ -123,12 +151,12 @@ async function freePortIfStale(expectedVersion) {
         [
           "-NoProfile",
           "-Command",
-          `Get-NetTCPConnection -LocalPort ${PORT} -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }`,
+          `Get-NetTCPConnection -LocalPort ${port} -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }`,
         ],
         { windowsHide: true }
       );
     } else {
-      const { stdout } = await execFileAsync("lsof", ["-ti", `tcp:${PORT}`]);
+      const { stdout } = await execFileAsync("lsof", ["-ti", `tcp:${port}`]);
       const pids = String(stdout || "")
         .split(/\s+/)
         .map((item) => item.trim())
@@ -277,7 +305,7 @@ async function installStandalonePython(onStatus) {
   fs.rmSync(tmp, { recursive: true, force: true });
   fs.mkdirSync(extractDir, { recursive: true });
 
-  onStatus("Mengunduh kelengkapan app... ini hanya sekali");
+  onStatus("Mengunduh kelengkapan app... ini hanya sekali", 8);
   let lastBucket = -1;
   try {
     await downloadFile(standaloneArchiveUrl(), tarball, (got, total) => {
@@ -285,10 +313,10 @@ async function installStandalonePython(onStatus) {
       const bucket = Math.floor(pct / 10) * 10;
       if (bucket !== lastBucket) {
         lastBucket = bucket;
-        onStatus(`Mengunduh kelengkapan app... ${bucket}%`);
+        onStatus(`Mengunduh kelengkapan app... ${bucket}%`, 8 + Math.round(bucket * 0.4));
       }
     });
-    onStatus("Memasang kelengkapan app...");
+    onStatus("Memasang kelengkapan app...", 52);
     await execFileAsync("tar", [IS_WIN ? "-xf" : "-xzf", tarball, "-C", extractDir]);
     const unpacked = path.join(extractDir, "python");
     const unpackedBin = IS_WIN
@@ -373,14 +401,19 @@ async function ensureVenv(onStatus) {
 
   const basePython = await resolvePython(onStatus);
   fs.mkdirSync(dataDir(), { recursive: true });
-  onStatus("Menyiapkan app...");
+  onStatus("Menyiapkan app...", 58);
   await execFileAsync(basePython, ["-m", "venv", venvDir]);
   const pipEnv = {
     ...process.env,
     PIP_DISABLE_PIP_VERSION_CHECK: "1",
     PYTHONNOUSERSITE: "1",
   };
-  onStatus("Mengunduh dependensi... ini hanya sekali");
+  onStatus("Mengunduh dependensi... ini hanya sekali", 66);
+  let pipProgress = 66;
+  const pipTimer = setInterval(() => {
+    pipProgress = Math.min(90, pipProgress + 1);
+    onStatus("Mengunduh dependensi... ini hanya sekali", pipProgress);
+  }, 800);
   try {
     await execFileAsync(python, ["-m", "pip", "install", "--upgrade", "pip"], {
       env: pipEnv,
@@ -392,6 +425,8 @@ async function ensureVenv(onStatus) {
     });
   } catch {
     throw new Error(NEED_INTERNET);
+  } finally {
+    clearInterval(pipTimer);
   }
   fs.writeFileSync(marker, reqText);
   return python;
@@ -428,20 +463,25 @@ function stopBackend() {
   }
 }
 
-async function ensureBackend(onStatus = () => {}) {
-  const expected = app.getVersion();
-  const existing = await backendHealth();
-  if (existing.ok && existing.version === expected) return;
-  if (existing.ok) {
-    onStatus("Mengganti backend lama...");
-    await freePortIfStale(expected);
+function backendLogTail() {
+  try {
+    const text = fs.readFileSync(path.join(dataDir(), "backend.log"), "utf8").trim();
+    return text.split("\n").slice(-6).join(" ").slice(-360);
+  } catch {
+    return "";
   }
+}
+
+async function ensureBackend(onStatus = () => {}) {
+  const shouldStart = await choosePort(onStatus);
+  if (!shouldStart) return;
   const python = await ensureVenv(onStatus);
-  onStatus("Menyalakan app...");
+  onStatus("Menyalakan app...", 94);
   startBackend(python);
-  const ready = await waitForHealth(app.isPackaged ? 80 : 80);
+  const ready = await waitForHealth(80);
   if (!ready) {
-    throw new Error("App belum siap. Tutup, lalu buka lagi.");
+    const detail = backendLogTail();
+    throw new Error(detail ? `App belum siap. ${detail}` : "App belum siap. Tutup, lalu buka lagi.");
   }
 }
 
@@ -586,53 +626,44 @@ ipcMain.handle("instagram-login", async () => {
   });
 });
 
-function bootHtml(title, detail) {
-  const safeTitle = String(title).replace(/</g, "");
-  const safeDetail = detail ? `<p style="color:#94a3b8;line-height:1.5">${String(detail).replace(/</g, "")}</p>` : "";
-  return (
-    "data:text/html;charset=utf-8," +
-    encodeURIComponent(
-      `<html><body style="font-family:Inter,system-ui,sans-serif;background:#0f172a;color:#f8fafc;padding:40px">
-       <p style="color:#ff8a94;font-weight:600;letter-spacing:.08em;text-transform:uppercase;font-size:12px">Pinterest Download by GEMADIPADA</p>
-       <h1 style="font-size:20px">${safeTitle}</h1>
-       ${safeDetail}
-       </body></html>`
-    )
-  );
-}
-
-function statusWindow(message) {
+function bootWindow() {
   const win = new BrowserWindow({
-    width: 520,
-    height: 240,
+    width: 560,
+    height: 620,
+    resizable: false,
     backgroundColor: "#090304",
     title: "Pinterest Download by GEMADIPADA",
     icon: APP_ICON,
+    titleBarStyle: IS_MAC ? "hiddenInset" : "default",
+    trafficLightPosition: IS_MAC ? { x: 16, y: 18 } : undefined,
     autoHideMenuBar: true,
   });
-  win.loadURL(bootHtml(message));
+  win.loadFile(path.join(__dirname, "boot.html"));
   return win;
+}
+
+function showBoot(win, title, detail, progress) {
+  if (!win || win.isDestroyed()) return;
+  const payload = JSON.stringify({ title, detail: detail || "", progress: progress ?? null });
+  const run = () => {
+    if (win.isDestroyed()) return;
+    win.webContents.executeJavaScript(`window.setBoot(${payload})`).catch(() => {});
+  };
+  if (win.webContents.isLoading()) win.webContents.once("did-finish-load", run);
+  else run();
 }
 
 app.whenReady().then(async () => {
   let boot = null;
   try {
-    boot = statusWindow("Menyiapkan app...");
-    await ensureBackend((text) => {
-      if (!boot || boot.isDestroyed()) return;
-      boot.loadURL(bootHtml(text));
-    });
+    boot = bootWindow();
+    showBoot(boot, "Menyiapkan app...", "Ini hanya terjadi sekali.", 4);
+    await ensureBackend((text, progress) => showBoot(boot, text, "", progress));
     if (boot && !boot.isDestroyed()) boot.close();
     await createWindow();
   } catch (error) {
-    if (boot && !boot.isDestroyed()) boot.close();
-    const win = new BrowserWindow({
-      width: 560,
-      height: 300,
-      backgroundColor: "#0f172a",
-      icon: APP_ICON,
-    });
-    win.loadURL(bootHtml("Gagal membuka app", error.message || error));
+    if (!boot || boot.isDestroyed()) boot = bootWindow();
+    showBoot(boot, "Gagal membuka app", error.message || String(error), 0);
   }
 
   app.on("activate", async () => {
