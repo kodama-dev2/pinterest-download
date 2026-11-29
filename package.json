@@ -1,7 +1,7 @@
 {
   "name": "pinterest-download",
   "productName": "Pinterest Download by GEMADIPADA",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "private": true,
   "description": "Desktop app to download images from a Pinterest URL",
   "main": "electron/main.js",
@@ -44,6 +44,9 @@
     "afterPack": "scripts/after-pack.cjs",
     "artifactName": "Pinterest.Download.by.GEMADIPADA-${version}-${os}-${arch}.${ext}",
     "icon": "build/icon.png",
+    "dmg": {
+      "icon": "build/installer.icns"
+    },
     "mac": {
       "icon": "build/icon.icns",
       "category": "public.app-category.utilities",
